@@ -10,9 +10,14 @@ app = FastAPI(
 
 @app.get("/")
 def root():
-    return {"message": "the server is now active"}
+    return {"message": "Bonjour de Rabyâ - version 2"}
 
 
 @app.get("/health")
 def health():
     return {"ok": True}
+
+
+@app.get("/medicine")
+def medicine():
+    return {"ok": False}

@@ -1,5 +1,5 @@
 name: CD - Build, Infra & Deploy
-run-name: CD for ${{ github.event.workflow_run.head_sha }}
+run-name: CD for ${{ github.event.workflow_run.head_branch }}
 
 on:
   workflow_run:
