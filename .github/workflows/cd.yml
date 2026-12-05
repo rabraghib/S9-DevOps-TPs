@@ -91,3 +91,67 @@ jobs:
         run: terraform plan -input=false -lock-timeout=60s -out=tfplan
       - name: Apply
         run: terraform apply -input=false -lock-timeout=60s tfplan
+
+  k8s-deploy:
+    name: OpenShift deployment
+    needs: [docker-build-push, terraform-infra]
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      NAMESPACE: ${{ vars.OPENSHIFT_NAMESPACE }}
+      IMAGE_TAG: ${{ needs.docker-build-push.outputs.image_tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - name: Configure OpenShift access
+        env:
+          KUBECONFIG_CONTENT: ${{ secrets.KUBECONFIG_CONTENT }}
+        run: |
+          test -n "$NAMESPACE"
+          test -n "$IMAGE_TAG"
+          test -n "$KUBECONFIG_CONTENT"
+          umask 077
+          mkdir -p "$HOME/.kube"
+          printf '%s\n' "$KUBECONFIG_CONTENT" > "$HOME/.kube/config"
+      - name: Validate and apply manifests
+        id: deploy
+        run: |
+          deployment="$RUNNER_TEMP/fastapi-deployment.yml"
+          kubectl set image --local -f k8s/deployment.yml -o yaml \
+            "fastapi=$IMAGE_REPOSITORY:$IMAGE_TAG" > "$deployment"
+          kubectl -n "$NAMESPACE" apply --dry-run=server \
+            -f "$deployment" -f k8s/service.yml -f k8s/route.yml
+          previous_revision=$(kubectl -n "$NAMESPACE" get deployment fastapi-deployment \
+            --ignore-not-found -o 'jsonpath={.metadata.annotations.deployment\.kubernetes\.io/revision}')
+          echo "previous_revision=$previous_revision" >> "$GITHUB_OUTPUT"
+          kubectl -n "$NAMESPACE" apply -f k8s/service.yml -f k8s/route.yml
+          kubectl -n "$NAMESPACE" apply -f "$deployment"
+          echo "applied=true" >> "$GITHUB_OUTPUT"
+      - name: Rollout status
+        run: |
+          kubectl -n "$NAMESPACE" rollout status deployment/fastapi-deployment --timeout=120s
+          image=$(kubectl -n "$NAMESPACE" get deployment fastapi-deployment \
+            -o 'jsonpath={.spec.template.spec.containers[0].image}')
+          test "$image" = "$IMAGE_REPOSITORY:$IMAGE_TAG"
+          echo "Deployed image $image"
+      - name: Verify the public HTTPS route
+        run: |
+          host=$(kubectl -n "$NAMESPACE" get route fastapi-route -o 'jsonpath={.spec.host}')
+          test -n "$host"
+          url="https://$host"
+          curl -fsS --retry 12 --retry-all-errors --retry-delay 5 --max-time 10 "$url/health" \
+            | jq -e '.ok == true'
+          curl -fsS --max-time 10 -o /dev/null "$url/docs"
+          title=$(kubectl -n "$NAMESPACE" get configmap fastapi-config -o 'jsonpath={.data.APP_NAME}')
+          curl -fsS --max-time 10 "$url/openapi.json" | jq -e --arg title "$title" '.info.title == $title'
+          echo "[Live FastAPI docs]($url/docs)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Roll back a failed update
+        if: >-
+          failure() && steps.deploy.outputs.applied == 'true' &&
+          steps.deploy.outputs.previous_revision != ''
+        env:
+          PREVIOUS_REVISION: ${{ steps.deploy.outputs.previous_revision }}
+        run: |
+          kubectl -n "$NAMESPACE" rollout undo deployment/fastapi-deployment --to-revision="$PREVIOUS_REVISION"
+          kubectl -n "$NAMESPACE" rollout status deployment/fastapi-deployment --timeout=120s
