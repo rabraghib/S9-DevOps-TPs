@@ -1,0 +1,53 @@
+name: Restore OpenShift app
+
+on:
+  schedule:
+    - cron: '7 1,13 * * *'
+
+permissions: {}
+
+concurrency:
+  group: tp9-recovery
+
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production
+    env:
+      HEALTH_URL: https://fastapi-route-rabraghib-dev.apps.rm3.7wse.p1.openshiftapps.com/health
+      NAMESPACE: ${{ vars.OPENSHIFT_NAMESPACE }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check the public health endpoint
+        id: health
+        run: |
+          if curl -fsS --max-time 10 "$HEALTH_URL" | jq -e '.ok == true' >/dev/null; then
+            echo "healthy=true" >> "$GITHUB_OUTPUT"
+            echo "The app is healthy."
+          fi
+
+      - name: Restore the deployment if it was idled
+        if: steps.health.outputs.healthy != 'true'
+        env:
+          KUBECONFIG_CONTENT: ${{ secrets.KUBECONFIG_CONTENT }}
+        run: |
+          test -n "$NAMESPACE"
+          test -n "$KUBECONFIG_CONTENT"
+          umask 077
+          export KUBECONFIG="$RUNNER_TEMP/tp9-kubeconfig"
+          trap 'rm -f "$KUBECONFIG"' EXIT
+          printf '%s\n' "$KUBECONFIG_CONTENT" > "$KUBECONFIG"
+
+          replicas=$(kubectl -n "$NAMESPACE" get deployment fastapi-deployment \
+            -o 'jsonpath={.spec.replicas}' --request-timeout=15s)
+          if [ "$replicas" = 0 ]; then
+            kubectl -n "$NAMESPACE" scale deployment/fastapi-deployment \
+              --current-replicas=0 --replicas=2 --request-timeout=15s
+          fi
+
+          kubectl -n "$NAMESPACE" rollout status deployment/fastapi-deployment --timeout=120s
+          curl -fsS --retry 6 --retry-all-errors --retry-delay 3 --retry-max-time 30 --max-time 8 \
+            "$HEALTH_URL" | jq -e '.ok == true'
