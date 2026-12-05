@@ -3,6 +3,8 @@ name: CI
 on:
   push:
     branches: [feature/tp9]
+  schedule:
+    - cron: '37 1,7,13,19 * * *'
 
 permissions:
   contents: read
