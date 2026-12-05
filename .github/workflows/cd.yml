@@ -55,3 +55,39 @@ jobs:
           tags: |
             ${{ env.IMAGE_REPOSITORY }}:${{ steps.commit.outputs.tag }}
             ${{ env.IMAGE_REPOSITORY }}:latest
+
+  terraform-infra:
+    name: Terraform infrastructure
+    needs: docker-build-push
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      KUBE_NAMESPACE: ${{ vars.OPENSHIFT_NAMESPACE }}
+      TF_VAR_namespace_name: ${{ vars.OPENSHIFT_NAMESPACE }}
+      TF_IN_AUTOMATION: 'true'
+    defaults:
+      run:
+        working-directory: terraform
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.9.0'
+          terraform_wrapper: false
+      - name: Configure OpenShift access
+        env:
+          KUBECONFIG_CONTENT: ${{ secrets.KUBECONFIG_CONTENT }}
+        run: |
+          test -n "$KUBE_NAMESPACE"
+          test -n "$KUBECONFIG_CONTENT"
+          umask 077
+          mkdir -p "$HOME/.kube"
+          printf '%s\n' "$KUBECONFIG_CONTENT" > "$HOME/.kube/config"
+      - name: Initialize the persistent backend
+        run: terraform init -input=false
+      - name: Plan
+        run: terraform plan -input=false -lock-timeout=60s -out=tfplan
+      - name: Apply
+        run: terraform apply -input=false -lock-timeout=60s tfplan
