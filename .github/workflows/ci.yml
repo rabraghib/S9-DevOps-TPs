@@ -2,9 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [feature/tp9]
-  schedule:
-    - cron: '37 1,7,13,19 * * *'
+    branches: [main, feature/tp9]
 
 permissions:
   contents: read

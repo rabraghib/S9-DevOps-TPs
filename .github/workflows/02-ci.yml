@@ -1,4 +1,4 @@
-name: CI
+name: CI - TP5
 on: [push]
 permissions:
   contents: read
