@@ -1,5 +1,7 @@
 # FastAPI Starter
 
+These DevOps labs build on the FastAPI starter from [mrlabied/python-fastapi-app](https://github.com/mrlabied/python-fastapi-app).
+
 A minimal, production‑leaning FastAPI template with testing (coverage), linting/formatting, Docker, and CI. Ships with a root endpoint and a health check.
 
 ## Features
